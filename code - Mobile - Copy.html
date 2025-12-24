@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Hand Gesture 3D Particles</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+        #overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9); display: flex; flex-direction: column;
+            justify-content: center; align-items: center; z-index: 100; color: white; text-align: center;
+        }
+        button {
+            padding: 15px 40px; font-size: 1.2rem; background: #00f2ff; border: none;
+            border-radius: 50px; font-weight: bold; cursor: pointer; color: #000;
+            box-shadow: 0 0 20px rgba(0, 242, 255, 0.5);
+        }
+        #ui { position: absolute; top: 20px; left: 20px; color: #00f2ff; pointer-events: none; z-index: 10; }
+        #video-container { display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="overlay">
+        <h1>Glow Particles</h1>
+        <p>Pinch fingers to change shapes<br>Move hand to attract particles</p>
+        <button id="start-btn">START CAMERA</button>
+    </div>
+
+    <div id="ui">
+        <h2 id="shape-name">SHAPE: HEART</h2>
+    </div>
+
+    <video id="input_video" playsinline></video>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+    <script id="vertexShader" type="x-shader/x-vertex">
+        uniform float uTime;
+        uniform float uTransition;
+        uniform vec3 uHandPos;
+        attribute vec3 posNext;
+        varying vec3 vColor;
+
+        void main() {
+            // Morph between current position and next shape
+            vec3 target = mix(position, posNext, uTransition);
+            
+            // Hand Interaction: Attraction
+            float dist = distance(target, uHandPos);
+            if(dist < 3.0) {
+                float force = (3.0 - dist) / 3.0;
+                target = mix(target, uHandPos, force * 0.4);
+            }
+
+            // Floating movement
+            target.y += sin(uTime + target.x) * 0.1;
+
+            vec4 mvPosition = modelViewMatrix * vec4(target, 1.0);
+            gl_PointSize = (30.0 / -mvPosition.z); 
+            gl_Position = projectionMatrix * mvPosition;
+
+            // Color gradient
+            vColor = mix(vec3(0.0, 1.0, 0.9), vec3(0.8, 0.2, 1.0), uTransition);
+        }
+    </script>
+
+    <script id="fragmentShader" type="x-shader/x-fragment">
+        varying vec3 vColor;
+        void main() {
+            float r = distance(gl_PointCoord, vec2(0.5));
+            if (r > 0.5) discard;
+            gl_FragColor = vec4(vColor, 1.0 - (r * 2.0));
+        }
+    </script>
+
+    <script>
+        // 1. SCENE SETUP
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: false });
+        renderer.setPixelRatio(window.devicePixelRatio > 1 ? 2 : 1);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+        camera.position.z = 8;
+
+        // 2. GENERATE SHAPES (8,000 particles for performance)
+        const count = 8000;
+        const posHeart = new Float32Array(count * 3);
+        const posSaturn = new Float32Array(count * 3);
+        const posFlower = new Float32Array(count * 3);
+
+        for (let i = 0; i < count; i++) {
+            // Heart
+            const t = Math.random() * Math.PI * 2;
+            posHeart[i*3] = (16 * Math.pow(Math.sin(t), 3)) * 0.15;
+            posHeart[i*3+1] = (13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t)) * 0.15;
+            posHeart[i*3+2] = (Math.random() - 0.5) * 0.5;
+
+            // Saturn
+            if (i < count * 0.5) { // Planet
+                const phi = Math.random() * Math.PI * 2;
+                const theta = Math.random() * Math.PI;
+                posSaturn[i*3] = 1.8 * Math.sin(theta) * Math.cos(phi);
+                posSaturn[i*3+1] = 1.8 * Math.sin(theta) * Math.sin(phi);
+                posSaturn[i*3+2] = 1.8 * Math.cos(theta);
+            } else { // Rings
+                const angle = Math.random() * Math.PI * 2;
+                const r = 2.5 + Math.random() * 1.5;
+                posSaturn[i*3] = Math.cos(angle) * r;
+                posSaturn[i*3+1] = Math.sin(angle) * r * 0.2;
+                posSaturn[i*3+2] = Math.sin(angle) * r;
+            }
+
+            // Flower
+            const a = Math.random() * Math.PI * 2;
+            const r = 3.0 * Math.cos(5 * a);
+            posFlower[i*3] = Math.cos(a) * r;
+            posFlower[i*3+1] = Math.sin(a) * r;
+            posFlower[i*3+2] = (Math.random() - 0.5) * 2.0;
+        }
+
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(posHeart, 3));
+        geometry.setAttribute('posNext', new THREE.BufferAttribute(posSaturn, 3));
+
+        const material = new THREE.ShaderMaterial({
+            uniforms: {
+                uTime: { value: 0 },
+                uTransition: { value: 0 },
+                uHandPos: { value: new THREE.Vector3(0,0,0) }
+            },
+            vertexShader: document.getElementById('vertexShader').textContent,
+            fragmentShader: document.getElementById('fragmentShader').textContent,
+            transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+        });
+
+        const points = new THREE.Points(geometry, material);
+        scene.add(points);
+
+        // 3. HAND TRACKING LOGIC
+        const videoElement = document.getElementById('input_video');
+        const shapeNames = ["HEART", "SATURN", "FLOWER"];
+        const shapeBuffers = [posHeart, posSaturn, posFlower];
+        let currentIdx = 0;
+        let isPinching = false;
+
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+
+        hands.onResults((results) => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+
+                // Map landmarks to 3D space (Inverted X for front camera mirror)
+                material.uniforms.uHandPos.value.set((indexTip.x - 0.5) * -12, (indexTip.y - 0.5) * -10, 0);
+
+                // Pinch Detection to switch shapes
+                const distance = Math.hypot(indexTip.x
+
+
